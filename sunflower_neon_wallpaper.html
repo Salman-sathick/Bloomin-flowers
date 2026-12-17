@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sunflower Neon Wallpaper</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #08031a; }
+  canvas { display: block; width: 100vw; height: 100vh; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script>
+// Neon Sunflower wallpaper: follows your computer's real clock (sunrise 6:00, sunset 18:00).
+// Test in a browser: add ?speed=1440 to watch a whole day in one minute, or ?t=14.5 to freeze at 14:30.
+// LEFT/RIGHT arrows scrub time by hand.
+const cv = document.getElementById("c"), ctx = cv.getContext("2d");
+const fx = document.createElement("canvas"), fg = fx.getContext("2d");
+const s3 = document.createElement("canvas"), s3c = s3.getContext("2d");
+const s8 = document.createElement("canvas"), s8c = s8.getContext("2d");
+const H = 700, GROUND = H - 130;
+let W = 900, sc = 1;
+function resize() {
+  cv.width = fx.width = innerWidth; cv.height = fx.height = innerHeight;
+  s3.width = Math.ceil(cv.width / 3); s3.height = Math.ceil(cv.height / 3);
+  s8.width = Math.ceil(cv.width / 8); s8.height = Math.ceil(cv.height / 8);
+  sc = cv.height / H; W = cv.width / sc;
+}
+addEventListener("resize", resize); resize();
+
+const clamp = (x, a = 0, b = 1) => Math.max(a, Math.min(b, x));
+const smooth = (e0, e1, x) => { const t = clamp((x - e0) / (e1 - e0)); return t * t * (3 - 2 * t); };
+const mix = (a, b, t) => a.map((v, i) => v + (b[i] - v) * t);
+const rgb = c => "rgb(" + c.map(Math.round).join(",") + ")";
+
+const stars = Array.from({ length: 100 }, () => [Math.random(), Math.random() * (GROUND - 100), Math.random() * 6.28]);
+const seeds = Array.from({ length: 220 }, (_, i) => [Math.sqrt(i / 220), i * 2.39996]);
+
+// ---- time source ----
+const q = new URLSearchParams(location.search);
+const fixed = q.get("t"), speed = +q.get("speed") || 1;
+const t0 = new Date(), base0 = t0.getHours() + t0.getMinutes() / 60 + t0.getSeconds() / 3600;
+const startMs = performance.now();
+let offset = 0;
+const keys = {};
+addEventListener("keydown", e => keys[e.key] = true);
+addEventListener("keyup", e => keys[e.key] = false);
+function clockHours() {
+  const run = (performance.now() - startMs) / 1000 * speed / 3600;
+  let hr;
+  if (fixed !== null) hr = +fixed + (speed > 1 ? run : 0);
+  else if (speed > 1) hr = base0 + run;
+  else { const d = new Date(); hr = d.getHours() + d.getMinutes() / 60 + d.getSeconds() / 3600; }
+  return (((hr + offset) % 24) + 24) % 24;
+}
+
+// ---- neon drawing helpers (all drawn on the fx layer, then glowed) ----
+function polyPts(cx, cy, sx, ang, r0, len, wd) {
+  const dx = Math.cos(ang), dy = Math.sin(ang), px = -dy, py = dx, st = [];
+  for (let i = 0; i <= 8; i++) st.push([r0 + i / 8 * len, wd * Math.pow(Math.sin(Math.PI * i / 8), 0.8)]);
+  const p = st.map(([r, w]) => [cx + (dx * r + px * w) * sx, cy + dy * r + py * w]);
+  for (let i = 8; i >= 0; i--) { const [r, w] = st[i]; p.push([cx + (dx * r - px * w) * sx, cy + dy * r - py * w]); }
+  return p;
+}
+function strokePoly(p, col, w) {
+  fg.beginPath(); p.forEach(([x, y], i) => i ? fg.lineTo(x, y) : fg.moveTo(x, y));
+  fg.closePath(); fg.strokeStyle = col; fg.lineWidth = w; fg.stroke();
+}
+function ring(x, y, r, col, w) { fg.beginPath(); fg.arc(x, y, r, 0, 6.2832); fg.strokeStyle = col; fg.lineWidth = w; fg.stroke(); }
+function line(x1, y1, x2, y2, col, w) { fg.beginPath(); fg.moveTo(x1, y1); fg.lineTo(x2, y2); fg.strokeStyle = col; fg.lineWidth = w; fg.stroke(); }
+
+let last = performance.now(), phi = null;
+function frame(now) {
+  requestAnimationFrame(frame);
+  if (now - last < 33) return;                 // about 30 fps keeps the laptop cool
+  const dt = Math.min((now - last) / 1000, 0.1); last = now;
+  const t = now / 1000;
+  if (keys.ArrowRight) offset += dt * 3;
+  if (keys.ArrowLeft) offset -= dt * 3;
+
+  const hr = clockHours();
+  let s = null, s2 = null, h, target;
+  if (hr >= 6 && hr < 18) { s = (hr - 6) / 12; h = Math.sin(Math.PI * s); target = -0.9 + 1.8 * s; }
+  else { s2 = ((hr - 18 + 24) % 24) / 12; h = -0.3 * Math.sin(Math.PI * s2); target = 0.9 - 1.8 * smooth(0, 1, s2); }
+  phi = phi === null ? target : phi + (target - phi) * Math.min(1, dt * 4);
+  const bloom = smooth(0.02, 0.4, h);
+
+  // dark synthwave sky on the main canvas
+  ctx.setTransform(sc, 0, 0, sc, 0, 0);
+  const k = smooth(-0.1, 0.6, h);
+  const top = mix([6, 2, 20], [28, 10, 74], k), hor = mix([40, 8, 60], [130, 30, 120], k);
+  const sky = ctx.createLinearGradient(0, 0, 0, GROUND);
+  sky.addColorStop(0, rgb(top)); sky.addColorStop(0.5, rgb(mix(top, hor, 0.35))); sky.addColorStop(1, rgb(hor));
+  ctx.fillStyle = sky; ctx.fillRect(0, 0, W, GROUND);
+  ctx.fillStyle = "rgb(8,3,22)"; ctx.fillRect(0, GROUND, W, H - GROUND);
+
+  // neon layer
+  fg.setTransform(1, 0, 0, 1, 0, 0); fg.clearRect(0, 0, fx.width, fx.height);
+  fg.setTransform(sc, 0, 0, sc, 0, 0); fg.lineJoin = "round"; fg.lineCap = "round";
+
+  const ns = clamp(-h / 0.1);
+  if (ns > 0) for (const [u, y, ph] of stars) {
+    const b = Math.round(255 * ns * (0.5 + 0.5 * Math.sin(t * 2 + ph)));
+    fg.fillStyle = `rgb(${b},${b},${b})`; fg.fillRect(u * W, y, 2, 2);
+  }
+
+  // neon sun or moon
+  if (s !== null) {
+    const x = W * (0.08 + 0.84 * s), y = GROUND + 10 - (GROUND - 110) * Math.sin(Math.PI * s);
+    ring(x, y, 42, "rgb(255,70,150)", 3); ring(x, y, 28, "rgb(255,150,40)", 2);
+    for (let i = 0; i < 12; i++) {
+      const a = i * Math.PI / 6 + t * 0.4;
+      line(x + 56 * Math.cos(a), y + 56 * Math.sin(a), x + 74 * Math.cos(a), y + 74 * Math.sin(a), "rgb(255,200,60)", 2);
+    }
+  } else {
+    const x = W * (0.1 + 0.8 * s2), y = GROUND + 10 - (GROUND - 140) * Math.sin(Math.PI * s2);
+    ring(x, y, 28, "rgb(130,200,255)", 3);
+  }
+
+  // grid floor
+  line(0, GROUND, W, GROUND, "rgb(255,60,220)", 2);
+  for (let i = -26; i <= 26; i++) line(W / 2 + i * 38, GROUND, W / 2 + i * 38 * 6, H, "rgb(150,40,200)", 1);
+  for (let i = 0; i < 8; i++) {
+    const z = (i + (t * 0.3) % 1) / 8, y = GROUND + (H - GROUND) * z * z;
+    line(0, y, W, y, "rgb(150,40,200)", 1);
+  }
+
+  // stem and leaves
+  const p0 = [W / 2, GROUND + 10], p1 = [W / 2, GROUND - 170], p2 = [W / 2 + phi * 45, GROUND - 290 + 30 * (1 - bloom)];
+  fg.beginPath(); fg.moveTo(...p0); fg.quadraticCurveTo(...p1, ...p2);
+  fg.strokeStyle = "rgb(60,255,130)"; fg.lineWidth = 4; fg.stroke();
+  for (const [f, side] of [[0.35, 1], [0.58, -1]]) {
+    const bx = (1 - f) ** 2 * p0[0] + 2 * (1 - f) * f * p1[0] + f * f * p2[0];
+    const by = (1 - f) ** 2 * p0[1] + 2 * (1 - f) * f * p1[1] + f * f * p2[1];
+    const ang = (side > 0 ? -0.5 : Math.PI + 0.5) + 0.07 * Math.sin(t * 0.9 + f * 5);
+    strokePoly(polyPts(bx, by, 1, ang, 0, 115, 27), "rgb(40,255,170)", 2);
+  }
+
+  // flower head
+  const cx = p2[0] + Math.sin(phi) * 18, cy = p2[1] - 10;
+  const sx = Math.max(0.3, Math.cos(phi)), R = 58 * (0.72 + 0.28 * bloom);
+  const rings = [[16, 0, [40, 255, 200], [255, 60, 210], 62, 16], [16, Math.PI / 16, [90, 255, 170], [255, 225, 50], 54, 14]];
+  for (const [n, off, closed, opened, ln, wd] of rings) {
+    const col = rgb(mix(closed, opened, bloom));
+    for (let j = 0; j < n; j++) {
+      const a = 2 * Math.PI * j / n + off + 0.05 * Math.sin(t * 1.2 + j);
+      strokePoly(polyPts(cx, cy, sx, a, R * 0.85, ln * (0.15 + 0.85 * bloom), wd * (0.3 + 0.7 * bloom)), col, 2);
+    }
+  }
+  fg.beginPath(); fg.ellipse(cx, cy, R * sx, R, 0, 0, 6.2832); fg.strokeStyle = "rgb(255,140,30)"; fg.lineWidth = 3; fg.stroke();
+  for (const [r, th] of seeds) {
+    fg.fillStyle = rgb(mix([255, 90, 30], [60, 230, 255], r));
+    fg.fillRect(cx + r * R * 0.92 * Math.cos(th) * sx - 1, cy + r * R * 0.92 * Math.sin(th) - 1, 2, 2);
+  }
+
+  // compose: sharp neon plus two blurred copies for the glow
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.globalCompositeOperation = "lighter"; ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = "high";
+  ctx.drawImage(fx, 0, 0);
+  s3c.clearRect(0, 0, s3.width, s3.height); s3c.drawImage(fx, 0, 0, s3.width, s3.height);
+  ctx.drawImage(s3, 0, 0, cv.width, cv.height);
+  s8c.clearRect(0, 0, s8.width, s8.height); s8c.drawImage(fx, 0, 0, s8.width, s8.height);
+  ctx.drawImage(s8, 0, 0, cv.width, cv.height);
+  ctx.globalCompositeOperation = "source-over";
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
