@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sunflower Wallpaper</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #050a1c; }
+  canvas { display: block; width: 100vw; height: 100vh; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script>
+// Sunflower wallpaper: follows your computer's real clock.
+// Sunrise is at 6:00 and sunset at 18:00.
+// Test in a browser: add ?speed=1440 to the address to watch a whole day in one minute,
+// or ?t=14.5 to freeze the time at 14:30. LEFT/RIGHT arrows scrub time by hand.
+const cv = document.getElementById("c"), ctx = cv.getContext("2d");
+const H = 700, GROUND = H - 110;
+let W = 900, sc = 1;
+function resize() {
+  const dpr = window.devicePixelRatio || 1;
+  cv.width = innerWidth * dpr; cv.height = innerHeight * dpr;
+  sc = cv.height / H; W = cv.width / sc;
+}
+addEventListener("resize", resize); resize();
+
+const clamp = (x, a = 0, b = 1) => Math.max(a, Math.min(b, x));
+const smooth = (e0, e1, x) => { const t = clamp((x - e0) / (e1 - e0)); return t * t * (3 - 2 * t); };
+const mix = (a, b, t) => a.map((v, i) => v + (b[i] - v) * t);
+const shade = (c, k) => c.map(v => clamp(v * k, 0, 255));
+const rgb = c => "rgb(" + c.map(Math.round).join(",") + ")";
+
+const NIGHT = [[8, 12, 34], [22, 28, 60]], TWI = [[60, 70, 140], [255, 150, 90]], DAYSKY = [[60, 140, 235], [175, 218, 250]];
+const stars = Array.from({ length: 110 }, () => [Math.random(), Math.random() * (GROUND - 120), Math.random() * 6.28]);
+const blades = Array.from({ length: 300 }, () => [Math.random(), 10 + Math.random() * 16, Math.random() * 6.28]);
+const seeds = Array.from({ length: 260 }, (_, i) => [Math.sqrt(i / 260), i * 2.39996]);
+
+// ---- time source ----
+const q = new URLSearchParams(location.search);
+const fixed = q.get("t"), speed = +q.get("speed") || 1;
+const t0 = new Date(), base0 = t0.getHours() + t0.getMinutes() / 60 + t0.getSeconds() / 3600;
+const startMs = performance.now();
+let offset = 0;
+const keys = {};
+addEventListener("keydown", e => keys[e.key] = true);
+addEventListener("keyup", e => keys[e.key] = false);
+function clockHours() {
+  const run = (performance.now() - startMs) / 1000 * speed / 3600;
+  let hr;
+  if (fixed !== null) hr = +fixed + (speed > 1 ? run : 0);
+  else if (speed > 1) hr = base0 + run;
+  else { const d = new Date(); hr = d.getHours() + d.getMinutes() / 60 + d.getSeconds() / 3600; }
+  return (((hr + offset) % 24) + 24) % 24;
+}
+
+// ---- shapes ----
+function polyPts(cx, cy, sx, ang, r0, len, wd) {
+  const dx = Math.cos(ang), dy = Math.sin(ang), px = -dy, py = dx, st = [];
+  for (let i = 0; i <= 8; i++) st.push([r0 + i / 8 * len, wd * Math.pow(Math.sin(Math.PI * i / 8), 0.8)]);
+  const p = st.map(([r, w]) => [cx + (dx * r + px * w) * sx, cy + dy * r + py * w]);
+  for (let i = 8; i >= 0; i--) { const [r, w] = st[i]; p.push([cx + (dx * r - px * w) * sx, cy + dy * r - py * w]); }
+  return p;
+}
+function fillPoly(p, col) {
+  ctx.beginPath(); p.forEach(([x, y], i) => i ? ctx.lineTo(x, y) : ctx.moveTo(x, y));
+  ctx.closePath(); ctx.fillStyle = col; ctx.fill();
+}
+function glow(x, y, r, color) {
+  const g = ctx.createRadialGradient(x, y, 0, x, y, r);
+  g.addColorStop(0, color); g.addColorStop(1, "rgba(0,0,0,0)");
+  ctx.globalCompositeOperation = "lighter"; ctx.fillStyle = g;
+  ctx.fillRect(x - r, y - r, r * 2, r * 2); ctx.globalCompositeOperation = "source-over";
+}
+function disc(x, y, r, col) { ctx.beginPath(); ctx.arc(x, y, r, 0, 6.2832); ctx.fillStyle = col; ctx.fill(); }
+
+let last = performance.now(), phi = null;
+function frame(now) {
+  requestAnimationFrame(frame);
+  if (now - last < 33) return;                 // about 30 fps keeps the laptop cool
+  const dt = Math.min((now - last) / 1000, 0.1); last = now;
+  const t = now / 1000;
+  if (keys.ArrowRight) offset += dt * 3;
+  if (keys.ArrowLeft) offset -= dt * 3;
+
+  const hr = clockHours();
+  let s = null, s2 = null, h, target;
+  if (hr >= 6 && hr < 18) { s = (hr - 6) / 12; h = Math.sin(Math.PI * s); target = -0.9 + 1.8 * s; }
+  else { s2 = ((hr - 18 + 24) % 24) / 12; h = -0.3 * Math.sin(Math.PI * s2); target = 0.9 - 1.8 * smooth(0, 1, s2); }
+  phi = phi === null ? target : phi + (target - phi) * Math.min(1, dt * 4);
+  const bloom = smooth(0.02, 0.4, h), light = smooth(-0.1, 0.3, h);
+
+  ctx.setTransform(sc, 0, 0, sc, 0, 0);
+
+  // sky
+  let top, hor;
+  if (h <= 0) { const k = smooth(-0.15, 0, h); top = mix(NIGHT[0], TWI[0], k); hor = mix(NIGHT[1], TWI[1], k); }
+  else { const k = smooth(0.05, 0.5, h); top = mix(TWI[0], DAYSKY[0], k); hor = mix(TWI[1], DAYSKY[1], k); }
+  const sky = ctx.createLinearGradient(0, 0, 0, GROUND);
+  sky.addColorStop(0, rgb(top)); sky.addColorStop(0.5, rgb(mix(top, hor, 0.35))); sky.addColorStop(1, rgb(hor));
+  ctx.fillStyle = sky; ctx.fillRect(0, 0, W, H);
+
+  // stars
+  const ns = clamp(-h / 0.1);
+  if (ns > 0) for (const [u, y, ph] of stars) {
+    const b = Math.round(255 * ns * (0.5 + 0.5 * Math.sin(t * 2 + ph)));
+    ctx.fillStyle = `rgb(${b},${b},${b})`; ctx.fillRect(u * W, y, 2, 2);
+  }
+
+  // sun or moon
+  if (s !== null) {
+    const x = W * (0.08 + 0.84 * s), y = GROUND + 10 - (GROUND - 100) * Math.sin(Math.PI * s);
+    glow(x, y, 220, "rgba(255,190,90,0.7)");
+    disc(x, y, 38, rgb(mix([255, 170, 80], [255, 250, 225], clamp(h / 0.45))));
+  } else {
+    const x = W * (0.1 + 0.8 * s2), y = GROUND + 10 - (GROUND - 130) * Math.sin(Math.PI * s2);
+    glow(x, y, 140, "rgba(110,140,220,0.6)");
+    disc(x, y, 26, "rgb(232,238,250)");
+  }
+
+  // land
+  ctx.beginPath(); ctx.moveTo(0, GROUND + 5);
+  for (let x = 0; x <= W + 20; x += 20) ctx.lineTo(x, GROUND - 45 - 28 * Math.sin(x / 140) - 18 * Math.sin(x / 57));
+  ctx.lineTo(W, GROUND + 5); ctx.closePath(); ctx.fillStyle = rgb(shade([46, 110, 80], 0.3 + 0.7 * light)); ctx.fill();
+  ctx.fillStyle = rgb(shade([40, 110, 45], 0.3 + 0.7 * light)); ctx.fillRect(0, GROUND, W, H - GROUND);
+  ctx.strokeStyle = rgb(shade([60, 150, 60], 0.3 + 0.7 * light)); ctx.lineWidth = 2; ctx.beginPath();
+  for (const [u, ln, ph] of blades) {
+    const x = u * W, sw = 4 * Math.sin(t * 1.5 + ph);
+    ctx.moveTo(x, GROUND + 14); ctx.lineTo(x + sw, GROUND + 14 - ln);
+  }
+  ctx.stroke();
+
+  // flower stem and leaves
+  const p0 = [W / 2, GROUND + 20], p1 = [W / 2, GROUND - 170], p2 = [W / 2 + phi * 45, GROUND - 300 + 30 * (1 - bloom)];
+  ctx.lineCap = "round"; ctx.lineWidth = 12; ctx.strokeStyle = "rgb(46,130,52)";
+  ctx.beginPath(); ctx.moveTo(...p0); ctx.quadraticCurveTo(...p1, ...p2); ctx.stroke();
+  ctx.lineWidth = 3; ctx.strokeStyle = "rgb(70,165,70)";
+  ctx.beginPath(); ctx.moveTo(p0[0] + 2, p0[1]); ctx.quadraticCurveTo(p1[0] + 2, p1[1], p2[0] + 2, p2[1]); ctx.stroke();
+  for (const [f, side] of [[0.35, 1], [0.58, -1]]) {
+    const bx = (1 - f) ** 2 * p0[0] + 2 * (1 - f) * f * p1[0] + f * f * p2[0];
+    const by = (1 - f) ** 2 * p0[1] + 2 * (1 - f) * f * p1[1] + f * f * p2[1];
+    const ang = (side > 0 ? -0.5 : Math.PI + 0.5) + 0.07 * Math.sin(t * 0.9 + f * 5);
+    fillPoly(polyPts(bx, by, 1, ang, 0, 115, 27), "rgb(50,150,58)");
+    fillPoly(polyPts(bx, by, 1, ang, 0, 115, 8), "rgb(35,115,45)");
+  }
+
+  // flower head
+  const cx = p2[0] + Math.sin(phi) * 18, cy = p2[1] - 10;
+  const sx = Math.max(0.3, Math.cos(phi)), R = 58 * (0.72 + 0.28 * bloom);
+  const rings = [[16, 0, [110, 150, 40], [235, 170, 10], 62, 16], [16, Math.PI / 16, [130, 170, 50], [255, 205, 25], 54, 14]];
+  for (const [n, off, closed, opened, ln, wd] of rings) {
+    const col = rgb(mix(closed, opened, bloom));
+    for (let k = 0; k < n; k++) {
+      const a = 2 * Math.PI * k / n + off + 0.05 * Math.sin(t * 1.2 + k);
+      fillPoly(polyPts(cx, cy, sx, a, R * 0.85, ln * (0.15 + 0.85 * bloom), wd * (0.3 + 0.7 * bloom)), col);
+    }
+  }
+  ctx.beginPath(); ctx.ellipse(cx, cy, R * sx, R, 0, 0, 6.2832); ctx.fillStyle = "rgb(70,42,16)"; ctx.fill();
+  for (const [r, th] of seeds) {
+    ctx.fillStyle = rgb(mix([50, 28, 12], [145, 95, 32], r));
+    ctx.fillRect(cx + r * R * 0.95 * Math.cos(th) * sx - 1.5, cy + r * R * 0.95 * Math.sin(th) - 1.5, 3, 3);
+  }
+
+  // night tint
+  ctx.fillStyle = `rgba(5,10,40,${0.43 * (1 - smooth(-0.15, 0.15, h))})`; ctx.fillRect(0, 0, W, H);
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
